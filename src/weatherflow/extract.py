@@ -32,9 +32,14 @@ class WeatherAPIKeyError(Exception):
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
+def load_environment() -> None:
+    """Load this project's ignored .env file without overwriting real environment values."""
+    load_dotenv(dotenv_path=ENV_FILE, override=False)
+
+
 def require_weatherapi_key() -> str:
     """Load WEATHERAPI_KEY from .env and return it without ever logging its value."""
-    load_dotenv(dotenv_path=ENV_FILE, override=False)
+    load_environment()
     key = os.getenv("WEATHERAPI_KEY", "").strip()
     if not key:
         raise WeatherAPIKeyError("WEATHERAPI_KEY is missing; add it to .env (see .env.example).")

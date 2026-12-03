@@ -5,7 +5,8 @@ import sys
 from datetime import date, datetime, timezone
 
 from weatherflow.config import ConfigError, load_config
-from weatherflow.extract import WeatherAPIKeyError, require_weatherapi_key
+from weatherflow.extract import WeatherAPIKeyError, load_environment, require_weatherapi_key
+from weatherflow.load import database_url
 from weatherflow.log_setup import LOG_FORMAT, setup_logging
 from weatherflow.pipeline import backfill, backfill_range, run
 
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     """Parse the command, load config, set up logging, run it, and return the exit code."""
     args = build_parser().parse_args(argv)
     logging.basicConfig(level="INFO", format=LOG_FORMAT)  # screen only, until config is read
+    load_environment()
     try:
         config = load_config()
     except ConfigError as error:
@@ -45,8 +47,14 @@ def main(argv: list[str] | None = None) -> int:
             except WeatherAPIKeyError as error:
                 logger.error("%s", error)
                 return 1
+        if not database_url():
+            logger.error("DATABASE_URL is missing; add the PostgreSQL connection string to .env.")
+            return 1
         return run(config, source=args.source, weatherapi_key=key)
     if args.command == "backfill":
+        if not database_url():
+            logger.error("DATABASE_URL is missing; add the PostgreSQL connection string to .env.")
+            return 1
         today = datetime.now(timezone.utc).date()
         try:
             start, end = backfill_range(today, args.days, config["api"]["archive_lag_days"],

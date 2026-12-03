@@ -13,6 +13,12 @@ from weatherflow.reference import read_weatherapi_codes
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def isolate_database_url(monkeypatch):
+    """Keep legacy unit tests independent of a developer's local PostgreSQL .env file."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
 @pytest.fixture
 def london_payload() -> dict:
     """A real Open-Meteo response for London, trimmed to 6 hours."""

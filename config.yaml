@@ -36,6 +36,7 @@ paths:
   database: data/weather.db
   log_file: logs/pipeline.log
   schema: sql/schema.sql
+  schema_postgres: sql/schema_postgres.sql
   dq_report_dir: docs/dq_reports
 
 logging:

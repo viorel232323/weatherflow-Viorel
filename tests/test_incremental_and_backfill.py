@@ -155,6 +155,7 @@ def test_cli_backfill_passes_the_dates_on(monkeypatch, test_config):
     monkeypatch.setattr("weatherflow.__main__.load_config", lambda: test_config)
     monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
     monkeypatch.setattr("weatherflow.__main__.backfill", fake_backfill)
+    monkeypatch.setattr("weatherflow.__main__.database_url", lambda: "postgresql://test")
     assert main(["backfill", "--start-date", "2026-10-01", "--end-date", "2026-10-07"]) == 0
     assert received == [(date(2026, 10, 1), date(2026, 10, 7))]
 
@@ -162,4 +163,5 @@ def test_cli_backfill_passes_the_dates_on(monkeypatch, test_config):
 def test_cli_backfill_with_dates_the_wrong_way_round_returns_1(monkeypatch, test_config):
     monkeypatch.setattr("weatherflow.__main__.load_config", lambda: test_config)
     monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
+    monkeypatch.setattr("weatherflow.__main__.database_url", lambda: "postgresql://test")
     assert main(["backfill", "--start-date", "2026-11-10", "--end-date", "2026-11-01"]) == 1

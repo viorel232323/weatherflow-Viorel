@@ -75,6 +75,7 @@ def test_cli_run_returns_the_pipeline_exit_code(monkeypatch, test_config, exit_c
     monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
     monkeypatch.setattr("weatherflow.__main__.run", fake_run)
     monkeypatch.setattr("weatherflow.__main__.require_weatherapi_key", lambda: "test-key")
+    monkeypatch.setattr("weatherflow.__main__.database_url", lambda: "postgresql://test")
     assert main(["run"]) == exit_code
     assert received == [(test_config, {"source": "all", "weatherapi_key": "test-key"})]
 
@@ -85,6 +86,7 @@ def test_cli_open_meteo_does_not_require_a_weatherapi_key(monkeypatch, test_conf
     monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
     monkeypatch.setattr("weatherflow.__main__.require_weatherapi_key",
                         lambda: pytest.fail("a key should not be requested"))
+    monkeypatch.setattr("weatherflow.__main__.database_url", lambda: "postgresql://test")
     monkeypatch.setattr("weatherflow.__main__.run", lambda config, **kwargs: received.append(kwargs) or 0)
     assert main(["run", "--source", "open_meteo"]) == 0
     assert received == [{"source": "open_meteo", "weatherapi_key": None}]
@@ -98,6 +100,16 @@ def test_cli_missing_weatherapi_key_returns_1_before_the_pipeline(monkeypatch, t
                         lambda: (_ for _ in ()).throw(WeatherAPIKeyError("WEATHERAPI_KEY is missing")))
     monkeypatch.setattr("weatherflow.__main__.run", lambda *args, **kwargs: called.append(True) or 0)
     assert main(["run", "--source", "weatherapi"]) == 1
+    assert called == []
+
+
+def test_cli_requires_database_url_before_running_open_meteo(monkeypatch, test_config):
+    called = []
+    monkeypatch.setattr("weatherflow.__main__.load_config", lambda: test_config)
+    monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
+    monkeypatch.setattr("weatherflow.__main__.database_url", lambda: None)
+    monkeypatch.setattr("weatherflow.__main__.run", lambda *args, **kwargs: called.append(True) or 0)
+    assert main(["run", "--source", "open_meteo"]) == 1
     assert called == []
 
 
