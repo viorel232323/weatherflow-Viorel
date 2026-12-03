@@ -79,8 +79,33 @@ def dataset_checks(df: pd.DataFrame, cities: list[str], expected_hours: int, run
     return results
 
 
+def cross_source_temperature_check(df: pd.DataFrame, comparison_df: pd.DataFrame,
+                                   threshold: float) -> CheckResult:
+    """Warn when two providers disagree for the same city and UTC hour."""
+    columns = ["city", "observed_at_utc", "source", "temperature_c"]
+    current = df[columns].rename(columns={"source": "source_current",
+                                          "temperature_c": "temperature_current"})
+    comparison = comparison_df[columns].rename(columns={"source": "source_comparison",
+                                                         "temperature_c": "temperature_comparison"})
+    pairs = current.merge(comparison, on=["city", "observed_at_utc"], how="inner")
+    pairs = pairs[pairs["source_current"] != pairs["source_comparison"]].copy()
+    pairs["temperature_difference_c"] = (
+        pairs["temperature_current"] - pairs["temperature_comparison"]
+    ).abs()
+    flagged = pairs[pairs["temperature_difference_c"] > threshold]
+    if flagged.empty:
+        details = f"0 source pair(s) differ by more than {threshold:g} °C; worst city: none"
+    else:
+        worst = flagged.loc[flagged["temperature_difference_c"].idxmax()]
+        details = (f"{len(flagged)} source pair(s) differ by more than {threshold:g} °C; "
+                   f"worst city: {worst['city']} ({worst['temperature_difference_c']:.1f} °C)")
+    return CheckResult("cross_source_temperature_agreement", "consistency", "warn", flagged.empty,
+                       len(flagged), details)
+
+
 def validate(df: pd.DataFrame, config: dict[str, Any], expected_hours: int, run_time: datetime,
-             check_timeliness: bool = True) -> tuple[pd.DataFrame, pd.DataFrame, list[CheckResult]]:
+             check_timeliness: bool = True,
+             comparison_df: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame, list[CheckResult]]:
     """Run every check. Return (good_rows, quarantined_rows, results).
 
     Raises DataQualityError if a blocking check fails; nothing should then be loaded.
@@ -98,6 +123,10 @@ def validate(df: pd.DataFrame, config: dict[str, Any], expected_hours: int, run_
 
     cities = [city["name"] for city in config["cities"]]
     results += dataset_checks(df, cities, expected_hours, run_time, check_timeliness, dq)
+    if comparison_df is not None:
+        results.append(cross_source_temperature_check(
+            df, comparison_df, dq["max_cross_source_temperature_difference_c"]
+        ))
 
     bad = reasons != ""
     quarantined = df[bad].assign(dq_failure_reason=reasons[bad].str.rstrip("; "))
@@ -112,23 +141,26 @@ def validate(df: pd.DataFrame, config: dict[str, Any], expected_hours: int, run_
     return good, quarantined, results
 
 
-def write_quarantine(quarantined: pd.DataFrame, quarantine_dir: Path, run_time: datetime) -> Path | None:
+def write_quarantine(quarantined: pd.DataFrame, quarantine_dir: Path, run_time: datetime,
+                     tag: str = "") -> Path | None:
     """Save quarantined rows (with dq_failure_reason) to quarantine_dir/run_date=<date>/."""
     if quarantined.empty:
         return None
     folder = quarantine_dir / f"run_date={run_time:%Y-%m-%d}"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"quarantine-{run_time:%Y%m%dT%H%M%S}.parquet"
+    suffix = f"_{tag}" if tag else ""
+    path = folder / f"quarantine-{run_time:%Y%m%dT%H%M%S}{suffix}.parquet"
     quarantined.to_parquet(path, index=False)
     logger.warning("Quarantined %d row(s) -> %s", len(quarantined), path.name)
     return path
 
 
 def write_dq_report(results: list[CheckResult], quarantined_rows: int, run_time: datetime,
-                    report_dir: Path) -> Path:
+                    report_dir: Path, tag: str = "") -> Path:
     """Write a Markdown summary of every check for this run."""
     report_dir.mkdir(parents=True, exist_ok=True)
-    path = report_dir / f"dq_{run_time:%Y%m%dT%H%M%S}.md"
+    suffix = f"_{tag}" if tag else ""
+    path = report_dir / f"dq_{run_time:%Y%m%dT%H%M%S}{suffix}.md"
     lines = [f"# Data quality report: run at {run_time:%Y-%m-%d %H:%M:%S} UTC", "",
              f"Quarantined rows: {quarantined_rows}", "",
              "| Check | Dimension | Severity | Result | Failed | Details |",

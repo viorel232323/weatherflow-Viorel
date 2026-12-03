@@ -36,6 +36,5 @@
   wind 19.1 → 19.8 km/h). "Keep the latest" is a real rule, not a formality.
 - Open-Meteo snaps coordinates to its model grid, so the latitude and longitude it returns are not the
   ones I sent.
-- The reference project commits an API key in plain text in at least six files, and its Airflow DAG
-  cannot even be imported.
+- The reference project commits an API key in plain text in at least six files.
 

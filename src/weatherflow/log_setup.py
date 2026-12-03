@@ -17,3 +17,6 @@ def setup_logging(log_file: Path, level: str = "INFO") -> None:
         ],
         force=True,
     )
+    # HTTP client DEBUG logs can contain a request URL, including WeatherAPI's
+    # query-string key. Pipeline logging must never expose that secret.
+    logging.getLogger("urllib3").setLevel(logging.WARNING)

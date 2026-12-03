@@ -8,6 +8,7 @@ import pytest
 
 from weatherflow.config import load_config
 from weatherflow.reference import read_wmo_codes
+from weatherflow.reference import read_weatherapi_codes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -23,6 +24,19 @@ def london_payload() -> dict:
 def codes() -> pd.DataFrame:
     """The WMO weather-code lookup table."""
     return read_wmo_codes()
+
+
+@pytest.fixture
+def weatherapi_codes() -> pd.DataFrame:
+    """The committed WeatherAPI code lookup."""
+    return read_weatherapi_codes()
+
+
+@pytest.fixture
+def weatherapi_london_payload() -> dict:
+    """A key-free, six-hour WeatherAPI response fixture for London."""
+    path = FIXTURES / "weatherapi_london.json"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -55,7 +69,35 @@ def make_payload(hours: int = 48, start: str = "2026-11-22T00:00") -> dict:
     }
 
 
+def make_weatherapi_payload(hours: int = 24, start: str = "2026-11-23T00:00") -> dict:
+    """A minimal WeatherAPI-shaped payload for pipeline tests, with no secret in it."""
+    times = pd.date_range(start, periods=hours, freq="h", tz="UTC")
+    return {
+        "location": {"name": "Test city", "tz_id": "Europe/London"},
+        "forecast": {"forecastday": [{
+            "date": times[0].strftime("%Y-%m-%d"),
+            "hour": [{
+                "time_epoch": int(timestamp.timestamp()),
+                "time": timestamp.strftime("%Y-%m-%d %H:%M"),
+                "temp_c": 11.0,
+                "feelslike_c": 10.0,
+                "humidity": 80,
+                "precip_mm": 0.0,
+                "wind_kph": 10.0,
+                "is_day": 1,
+                "condition": {"code": 1003},
+            } for timestamp in times],
+        }]},
+    }
+
+
 @pytest.fixture
 def payload_factory():
     """Gives tests the make_payload function, to build payloads of any length."""
     return make_payload
+
+
+@pytest.fixture
+def weatherapi_payload_factory():
+    """Gives tests a factory for WeatherAPI-shaped payloads."""
+    return make_weatherapi_payload

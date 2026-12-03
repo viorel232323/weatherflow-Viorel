@@ -142,11 +142,12 @@ def read_watermark(db_path: Path, city_name: str, source: str, now: datetime) ->
     return datetime.fromisoformat(latest) if latest else None
 
 
-def write_parquet(df: pd.DataFrame, processed_dir: Path, run_time: datetime) -> Path:
+def write_parquet(df: pd.DataFrame, processed_dir: Path, run_time: datetime, tag: str = "") -> Path:
     """Save df as processed_dir/weather_hourly/run_date=<YYYY-MM-DD>/part-<timestamp>.parquet."""
     folder = processed_dir / "weather_hourly" / f"run_date={run_time:%Y-%m-%d}"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"part-{run_time:%Y%m%dT%H%M%S}.parquet"
+    suffix = f"_{tag}" if tag else ""
+    path = folder / f"part-{run_time:%Y%m%dT%H%M%S}{suffix}.parquet"
     df.to_parquet(path, index=False)
     logger.info("Wrote %d rows to %s", len(df), path.relative_to(processed_dir))
     return path

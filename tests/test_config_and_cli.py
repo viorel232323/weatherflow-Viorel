@@ -6,6 +6,7 @@ import yaml
 
 from weatherflow.__main__ import main
 from weatherflow.config import CONFIG_FILE, ConfigError, load_config
+from weatherflow.extract import WeatherAPIKeyError
 from weatherflow.log_setup import setup_logging
 
 
@@ -50,6 +51,12 @@ def test_missing_api_key_is_named_in_the_error(settings, tmp_path):
         load_config(write_config(tmp_path, settings))
 
 
+def test_missing_cross_source_threshold_is_named_in_the_error(settings, tmp_path):
+    del settings["data_quality"]["max_cross_source_temperature_difference_c"]
+    with pytest.raises(ConfigError, match="max_cross_source_temperature_difference_c in data_quality"):
+        load_config(write_config(tmp_path, settings))
+
+
 def test_city_missing_a_key_is_named_in_the_error(settings, tmp_path):
     del settings["cities"][1]["latitude"]
     with pytest.raises(ConfigError, match="missing latitude in city number 2"):
@@ -60,15 +67,38 @@ def test_city_missing_a_key_is_named_in_the_error(settings, tmp_path):
 def test_cli_run_returns_the_pipeline_exit_code(monkeypatch, test_config, exit_code):
     received = []
 
-    def fake_run(config):
-        received.append(config)
+    def fake_run(config, **kwargs):
+        received.append((config, kwargs))
         return exit_code
 
     monkeypatch.setattr("weatherflow.__main__.load_config", lambda: test_config)
     monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
     monkeypatch.setattr("weatherflow.__main__.run", fake_run)
+    monkeypatch.setattr("weatherflow.__main__.require_weatherapi_key", lambda: "test-key")
     assert main(["run"]) == exit_code
-    assert received == [test_config]
+    assert received == [(test_config, {"source": "all", "weatherapi_key": "test-key"})]
+
+
+def test_cli_open_meteo_does_not_require_a_weatherapi_key(monkeypatch, test_config):
+    received = []
+    monkeypatch.setattr("weatherflow.__main__.load_config", lambda: test_config)
+    monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
+    monkeypatch.setattr("weatherflow.__main__.require_weatherapi_key",
+                        lambda: pytest.fail("a key should not be requested"))
+    monkeypatch.setattr("weatherflow.__main__.run", lambda config, **kwargs: received.append(kwargs) or 0)
+    assert main(["run", "--source", "open_meteo"]) == 0
+    assert received == [{"source": "open_meteo", "weatherapi_key": None}]
+
+
+def test_cli_missing_weatherapi_key_returns_1_before_the_pipeline(monkeypatch, test_config):
+    called = []
+    monkeypatch.setattr("weatherflow.__main__.load_config", lambda: test_config)
+    monkeypatch.setattr("weatherflow.__main__.setup_logging", lambda log_file, level: None)
+    monkeypatch.setattr("weatherflow.__main__.require_weatherapi_key",
+                        lambda: (_ for _ in ()).throw(WeatherAPIKeyError("WEATHERAPI_KEY is missing")))
+    monkeypatch.setattr("weatherflow.__main__.run", lambda *args, **kwargs: called.append(True) or 0)
+    assert main(["run", "--source", "weatherapi"]) == 1
+    assert called == []
 
 
 def test_cli_returns_1_when_config_is_broken(monkeypatch):

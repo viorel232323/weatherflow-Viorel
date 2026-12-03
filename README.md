@@ -1,6 +1,6 @@
 # WeatherFlow: hourly weather pipeline for five UK cities
 
-**Author:** Viorel Grozea  LSA Data Engineering Internship, November 2026
+Viorel Grozea  LSA Data Engineering Internship, November 2026
 
 ## Goal
 
@@ -18,12 +18,27 @@ them, and loads them into a SQLite database that can be queried with SQL.
    pip install -e .        # required: makes the src/ package importable
    ```
 
+## Set up the WeatherAPI secret
+
+WeatherAPI needs a personal API key. Create the ignored `.env` file from the committed template,
+then replace its placeholder value with the key from your WeatherAPI dashboard:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+`WEATHERAPI_KEY` is read with `python-dotenv`; it is never stored in `config.yaml`, raw data,
+Parquet, SQLite, or pipeline logs. A WeatherAPI or all-source run stops with exit code `1` before
+making a request if the key is missing.
+
 ## How to run the pipeline
 
 With the virtual environment active, from any folder:
 
 ```sh
-python -m weatherflow run                     # incremental: only the new hours, plus the forecast
+python -m weatherflow run                     # both forecast providers (the default)
+python -m weatherflow run --source open_meteo # Open-Meteo only
+python -m weatherflow run --source weatherapi # WeatherAPI only
 python -m weatherflow backfill --days 30      # history: the 30 days ending 5 days ago
 python -m weatherflow backfill --start-date 2026-10-01 --end-date 2026-10-07
 ```
@@ -42,8 +57,15 @@ Both commands use the **same** transform -> validate -> load code. Every respons
 `data/raw/<YYYY-MM-DD>/`, rows go to `data/weather.db`, and every step is logged to the screen and to
 `logs/pipeline.log`, including the requested hours and how many rows were **new vs updated**.
 
+`run` writes Open-Meteo forecast rows as `open_meteo_forecast` and WeatherAPI rows as
+`weatherapi_forecast`, preserving both provider opinions at the `(city, hour, source)` grain.
+WeatherAPI's free-plan forecast is incremental only; `backfill` intentionally remains
+`open_meteo_archive`. Its condition codes are translated via `src/weatherflow/reference/weatherapi_codes.csv`.
+The data-quality reports warn when the providers differ by more than the configurable
+`data_quality.max_cross_source_temperature_difference_c` (3 °C by default), including the count and worst city.
+
 - **Settings** (API URLs, cities, paths, retries, overlap, chunk size) live in `config.yaml`, not in the code.
-- **Retries:** timeouts, connection errors and 5xx answers are retried after 1 s, 2 s and 4 s;
+- **Retries:** timeouts and 5xx answers are retried after 1 s, 2 s and 4 s;
   4xx answers are not retried.
 - **Data quality:** every city must have every requested hour (`days × 24` for a backfill), or nothing is loaded.
 - **Exit code:** `0` on success, `1` if a city or a blocking check fails, so a scheduler can see failures.
@@ -61,7 +83,7 @@ Both commands use the **same** transform -> validate -> load code. Every respons
 ## How to run the tests
 
 ```sh
-python -m pytest                                        # 99 tests, about 3 seconds
+python -m pytest                                        # 111 tests, about 4 seconds
 python -m pytest --cov=src --cov-report=term-missing    # the same, plus coverage
 ```
 
@@ -78,7 +100,7 @@ and every file and database is written to a temporary folder (`tmp_path`).
 | `tests/test_config_and_cli.py` | a broken `config.yaml` names the missing key; the command returns the pipeline's exit code | 
 | `tests/test_incremental_and_backfill.py` | the watermark ignores future forecast hours; the window starts 2 h earlier; a 30-day backfill loads 3,600 rows twice with no change |
 
-**Coverage:** 99% of `src/weatherflow` (99 tests).
+**Coverage:** 99% of `src/weatherflow` (111 tests).
 
 ## How to query the data
 

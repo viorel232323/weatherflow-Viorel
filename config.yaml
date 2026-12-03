@@ -3,6 +3,7 @@
 api:
   forecast_url: https://api.open-meteo.com/v1/forecast
   archive_url: https://archive-api.open-meteo.com/v1/archive
+  weatherapi_forecast_url: https://api.weatherapi.com/v1/forecast.json
   timeout_seconds: 10
   max_retries: 3            # retries after the first try, so at most 4 requests
   past_days: 1
@@ -53,3 +54,4 @@ data_quality:
   humidity_pct_max: 100
   max_feels_like_gap_c: 15      # warn if feels-like differs from temperature by more than this
   max_hours_since_latest: 3     # warn if the newest past hour is older than this
+  max_cross_source_temperature_difference_c: 3  # warn when providers disagree beyond this

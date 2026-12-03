@@ -92,6 +92,18 @@ def test_timeliness_check_can_be_switched_off(clean_df, test_config):
     assert "latest_hour_is_recent" not in [r.name for r in results]
 
 
+def test_cross_source_temperature_difference_warns_with_the_worst_city(clean_df, test_config):
+    weatherapi = clean_df.copy()
+    weatherapi["source"] = "weatherapi_forecast"
+    weatherapi.loc[weatherapi["city"] == "London", "temperature_c"] += 4
+    _, _, results = validate(clean_df, test_config, HOURS, RUN_TIME, comparison_df=weatherapi)
+    comparison = result(results, "cross_source_temperature_agreement")
+    assert not comparison.passed
+    assert comparison.failed_rows == HOURS
+    assert "worst city: London" in comparison.details
+    assert "more than 3 °C" in comparison.details
+
+
 def test_quarantined_rows_are_saved_with_their_reason(clean_df, test_config, tmp_path):
     clean_df.loc[0, "temperature_c"] = 99.0
     _, quarantined, _ = validate(clean_df, test_config, HOURS, RUN_TIME)
