@@ -1,11 +1,13 @@
 """Load and check config.yaml, the one place for every setting."""
+import os
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 # This file is src/weatherflow/config.py, so 2 folders up is the project root.
-CONFIG_FILE = Path(__file__).resolve().parents[2] / "config.yaml"
+# Inside Docker the package is installed elsewhere, so WEATHERFLOW_CONFIG points at config.yaml.
+CONFIG_FILE = Path(os.environ.get("WEATHERFLOW_CONFIG") or Path(__file__).resolve().parents[2] / "config.yaml")
 
 REQUIRED_SECTIONS = ["api", "cities", "paths", "dim_date", "data_quality"]
 REQUIRED_API_KEYS = ["forecast_url", "archive_url", "weatherapi_forecast_url", "timeout_seconds", "max_retries",

@@ -1,0 +1,21 @@
+# Keep secrets, data and local clutter out of the image (and out of the build context).
+.env
+.venv/
+.git/
+.github/
+data/
+logs/
+docs/
+notebooks/
+__pycache__/
+*.pyc
+*.db
+*.sqlite
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+.vscode/
+.idea/

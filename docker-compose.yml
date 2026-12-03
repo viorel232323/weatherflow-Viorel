@@ -1,0 +1,39 @@
+# WeatherFlow: the PostgreSQL warehouse and the pipeline.
+# Secrets come from .env (never committed; copy .env.example).
+#   docker compose up -d warehouse
+#   docker compose run --rm pipeline run
+services:
+  warehouse:
+    image: postgres:18
+    env_file:
+      - .env
+    ports:
+      - "5433:5432"                 # laptop port 5433 -> container port 5432
+    volumes:
+      - pgdata:/var/lib/postgresql  # PostgreSQL 18+: NOT /var/lib/postgresql/data
+      - ./sql/schema_postgres.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  pipeline:
+    build: .
+    image: weatherflow-pipeline
+    env_file:
+      - .env
+    environment:
+      # Inside Docker the database host is the service name "warehouse", not localhost.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@warehouse:5432/${POSTGRES_DB}
+    depends_on:
+      warehouse:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data                    # raw, processed and quarantine files land on your machine
+      - ./logs:/app/logs
+      - ./docs/dq_reports:/app/docs/dq_reports
+
+volumes:
+  pgdata:
