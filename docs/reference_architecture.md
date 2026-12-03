@@ -2,7 +2,7 @@
 
 How data flows from the weather APIs to the dashboard in the reference repo, based on reading the code.
 Each stage is labelled **E** (extract), **T** (transform) or **L** (load). "Serve" is the read side that
-uses the loaded data. A PNG version of the same diagram is in
+uses the loaded data. A PNG of the diagram is in
 [reference_architecture.png](reference_architecture.png).
 
 ```mermaid

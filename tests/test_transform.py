@@ -8,6 +8,8 @@ from weatherflow.transform import (
     beaufort_scale,
     deduplicate,
     flatten_payload,
+    normalise_open_meteo,
+    normalise_weatherapi,
     outdoor_work_risk,
     standardise_columns,
     transform,
@@ -34,6 +36,25 @@ def test_standardise_columns_renames_and_marks_times_as_utc(london_payload):
     assert {"observed_at_utc", "observed_at_local", "temperature_c", "wind_speed_kmh"} <= set(df.columns)
     assert str(df["observed_at_utc"].dt.tz) == "UTC"
     assert str(df["observed_at_local"].dt.tz) == "Europe/London"
+
+
+def test_weatherapi_normaliser_is_pure_and_returns_canonical_columns(weatherapi_london_payload):
+    original = weatherapi_london_payload.copy()
+    df = normalise_weatherapi(weatherapi_london_payload, "London")
+    assert len(df) == 6
+    assert df.columns.tolist() == [
+        "city", "observed_at_utc", "temperature_c", "feels_like_c", "humidity_pct",
+        "precipitation_mm", "wind_speed_kmh", "weather_code", "is_daylight",
+    ]
+    assert str(df["observed_at_utc"].dt.tz) == "UTC"
+    assert df.loc[0, "weather_code"] == 1003
+    assert weatherapi_london_payload == original
+
+
+def test_open_meteo_normaliser_returns_the_same_canonical_columns(london_payload):
+    df = normalise_open_meteo(london_payload, "London")
+    assert len(df) == 6
+    assert "is_daylight" in df
 
 
 @pytest.mark.parametrize("celsius, fahrenheit", [(0, 32), (100, 212), (-40, -40)])
@@ -109,6 +130,14 @@ def test_transform_runs_every_step_on_the_fixture(london_payload, codes):
     assert (df["source"] == "open_meteo_forecast").all()
     assert set(df["outdoor_work_risk"]) <= {"low", "medium", "high"}
     assert "time" not in df.columns
+
+
+def test_weatherapi_transform_uses_its_own_condition_lookup(weatherapi_london_payload, weatherapi_codes):
+    df = transform([("London", weatherapi_london_payload)], weatherapi_codes,
+                   source="weatherapi_forecast")
+    assert len(df) == 6
+    assert (df["source"] == "weatherapi_forecast").all()
+    assert df.loc[0, "weather_category"] == "cloudy"
 
 
 def test_transform_of_nothing_is_an_empty_table(codes):

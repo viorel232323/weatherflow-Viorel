@@ -4,10 +4,11 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from weatherflow.extract import HOUR_FORMAT, extract, extract_archive
+from weatherflow.extract import (HOUR_FORMAT, WeatherAPIKeyError, extract, extract_archive,
+                                 extract_weatherapi, require_weatherapi_key)
 from weatherflow.load import count_rows, load, read_watermark, write_parquet
-from weatherflow.reference import read_wmo_codes
-from weatherflow.transform import transform
+from weatherflow.reference import read_weatherapi_codes, read_wmo_codes
+from weatherflow.transform import WEATHERAPI_FORECAST, transform
 from weatherflow.validate import DataQualityError, validate, write_dq_report, write_quarantine
 
 logger = logging.getLogger(__name__)
@@ -45,25 +46,26 @@ def backfill_range(today: date, days: int, lag_days: int,
     return start, end
 
 
-def process_and_load(raw: list[tuple[str, dict]], failed: list[str], config: dict[str, Any],
-                     run_time: datetime, source: str, expected_hours: int, check_timeliness: bool) -> int:
-    """The path shared by run and backfill: transform -> validate -> load. Return the exit code."""
+def process_and_load(df, failed: list[str], config: dict[str, Any], run_time: datetime,
+                     source: str, expected_hours: int, check_timeliness: bool,
+                     comparison_df=None, report_tag: str = "") -> int:
+    """The shared validate -> load path for one already-normalised source."""
     paths = config["paths"]
-    if not raw:
+    if df.empty:
         logger.error("No city could be extracted, so nothing was loaded")
         return 1
 
-    df = transform(raw, read_wmo_codes(), run_time, source)
     try:
-        good, quarantined, results = validate(df, config, expected_hours, run_time, check_timeliness)
+        good, quarantined, results = validate(df, config, expected_hours, run_time, check_timeliness,
+                                              comparison_df=comparison_df)
     except DataQualityError as error:
-        write_dq_report(error.results, 0, run_time, paths["dq_report_dir"])
+        write_dq_report(error.results, 0, run_time, paths["dq_report_dir"], report_tag)
         logger.error("Load stopped, nothing loaded: %s", error)
         return 1
-    write_quarantine(quarantined, paths["quarantine_dir"], run_time)
-    write_dq_report(results, len(quarantined), run_time, paths["dq_report_dir"])
+    write_quarantine(quarantined, paths["quarantine_dir"], run_time, report_tag)
+    write_dq_report(results, len(quarantined), run_time, paths["dq_report_dir"], report_tag)
 
-    write_parquet(good, paths["processed_dir"], run_time)
+    write_parquet(good, paths["processed_dir"], run_time, report_tag)
     load(good, config)
     logger.info("Table now holds %d rows", count_rows(paths["database"]))
 
@@ -73,19 +75,46 @@ def process_and_load(raw: list[tuple[str, dict]], failed: list[str], config: dic
     return 0
 
 
-def run(config: dict[str, Any], now: datetime | None = None) -> int:
+def run(config: dict[str, Any], now: datetime | None = None, source: str = "all",
+        weatherapi_key: str | None = None) -> int:
     """Incremental run: fetch from each city's watermark to the end of the forecast, and load it."""
     started = time.perf_counter()
     run_time = now or datetime.now(timezone.utc)
     logger.info("Run started at %s UTC", run_time.strftime("%Y-%m-%d %H:%M:%S"))
 
-    window = incremental_window(config, run_time)
-    expected_hours = int((window[1] - window[0]) / ONE_HOUR) + 1
-    logger.info("Requesting %s to %s UTC (%d hours per city)",
-                window[0].strftime(HOUR_FORMAT), window[1].strftime(HOUR_FORMAT), expected_hours)
-    raw, failed = extract(config, run_time, window)
+    if source not in {"open_meteo", "weatherapi", "all"}:
+        raise ValueError(f"unknown source: {source}")
+    selected = ([FORECAST] if source == "open_meteo" else [WEATHERAPI_FORECAST]
+                if source == "weatherapi" else [FORECAST, WEATHERAPI_FORECAST])
+    if WEATHERAPI_FORECAST in selected:
+        try:
+            weatherapi_key = weatherapi_key or require_weatherapi_key()
+        except WeatherAPIKeyError as error:
+            logger.error("%s", error)
+            return 1
 
-    code = process_and_load(raw, failed, config, run_time, FORECAST, expected_hours, check_timeliness=True)
+    frames, failed_by_source, expected_by_source = {}, {}, {}
+    if FORECAST in selected:
+        window = incremental_window(config, run_time)
+        expected_by_source[FORECAST] = int((window[1] - window[0]) / ONE_HOUR) + 1
+        logger.info("Open-Meteo: requesting %s to %s UTC (%d hours per city)",
+                    window[0].strftime(HOUR_FORMAT), window[1].strftime(HOUR_FORMAT),
+                    expected_by_source[FORECAST])
+        raw, failed_by_source[FORECAST] = extract(config, run_time, window)
+        frames[FORECAST] = transform(raw, read_wmo_codes(), run_time, FORECAST)
+    if WEATHERAPI_FORECAST in selected:
+        raw, failed_by_source[WEATHERAPI_FORECAST] = extract_weatherapi(config, weatherapi_key, run_time)
+        frames[WEATHERAPI_FORECAST] = transform(raw, read_weatherapi_codes(), run_time, WEATHERAPI_FORECAST)
+        expected_by_source[WEATHERAPI_FORECAST] = 24
+
+    codes = []
+    for current in selected:
+        other = next((frames[name] for name in selected if name != current and not frames[name].empty), None)
+        report_tag = current if len(selected) > 1 else ""
+        codes.append(process_and_load(frames[current], failed_by_source[current], config, run_time, current,
+                                      expected_by_source[current], check_timeliness=True,
+                                      comparison_df=other, report_tag=report_tag))
+    code = 0 if all(result == 0 for result in codes) else 1
     logger.info("Run finished with exit code %d in %.1f s", code, time.perf_counter() - started)
     return code
 
@@ -98,8 +127,9 @@ def backfill(config: dict[str, Any], start: date, end: date, now: datetime | Non
     logger.info("Backfill started: %s to %s (%d hours per city)", start, end, expected_hours)
 
     raw, failed = extract_archive(config, start, end, run_time)
+    df = transform(raw, read_wmo_codes(), run_time, ARCHIVE)
 
     # Old data is never "recent", so the timeliness check is switched off; completeness still applies.
-    code = process_and_load(raw, failed, config, run_time, ARCHIVE, expected_hours, check_timeliness=False)
+    code = process_and_load(df, failed, config, run_time, ARCHIVE, expected_hours, check_timeliness=False)
     logger.info("Backfill finished with exit code %d in %.1f s", code, time.perf_counter() - started)
     return code

@@ -5,6 +5,7 @@ import sys
 from datetime import date, datetime, timezone
 
 from weatherflow.config import ConfigError, load_config
+from weatherflow.extract import WeatherAPIKeyError, require_weatherapi_key
 from weatherflow.log_setup import LOG_FORMAT, setup_logging
 from weatherflow.pipeline import backfill, backfill_range, run
 
@@ -15,7 +16,9 @@ def build_parser() -> argparse.ArgumentParser:
     """Describe the commands the tool accepts."""
     parser = argparse.ArgumentParser(prog="weatherflow", description="Hourly UK weather pipeline.")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("run", help="fetch the hours since the last run plus the forecast, and load them")
+    current = commands.add_parser("run", help="fetch and load the selected forecast source or sources")
+    current.add_argument("--source", choices=["open_meteo", "weatherapi", "all"], default="all",
+                         help="provider to run (default: all)")
     history = commands.add_parser("backfill", help="load past days from the historical archive API")
     history.add_argument("--days", type=int, default=30, help="how many days to load (default 30)")
     history.add_argument("--start-date", type=date.fromisoformat, help="first day, YYYY-MM-DD")
@@ -35,7 +38,14 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(config["paths"]["log_file"], config.get("logging", {}).get("level", "INFO"))
 
     if args.command == "run":
-        return run(config)
+        key = None
+        if args.source in {"weatherapi", "all"}:
+            try:
+                key = require_weatherapi_key()
+            except WeatherAPIKeyError as error:
+                logger.error("%s", error)
+                return 1
+        return run(config, source=args.source, weatherapi_key=key)
     if args.command == "backfill":
         today = datetime.now(timezone.utc).date()
         try:

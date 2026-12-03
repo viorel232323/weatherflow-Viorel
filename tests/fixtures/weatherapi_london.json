@@ -1,0 +1,18 @@
+{
+  "location": {"name": "London", "tz_id": "Europe/London"},
+  "forecast": {
+    "forecastday": [
+      {
+        "date": "2026-11-23",
+        "hour": [
+          {"time_epoch": 1795392000, "time": "2026-11-23 00:00", "temp_c": 8.1, "feelslike_c": 6.8, "humidity": 81, "precip_mm": 0.0, "wind_kph": 12.2, "is_day": 0, "condition": {"code": 1003}},
+          {"time_epoch": 1795395600, "time": "2026-11-23 01:00", "temp_c": 7.9, "feelslike_c": 6.5, "humidity": 83, "precip_mm": 0.0, "wind_kph": 12.6, "is_day": 0, "condition": {"code": 1006}},
+          {"time_epoch": 1795399200, "time": "2026-11-23 02:00", "temp_c": 7.7, "feelslike_c": 6.1, "humidity": 84, "precip_mm": 0.1, "wind_kph": 13.0, "is_day": 0, "condition": {"code": 1183}},
+          {"time_epoch": 1795402800, "time": "2026-11-23 03:00", "temp_c": 7.5, "feelslike_c": 5.9, "humidity": 85, "precip_mm": 0.2, "wind_kph": 13.3, "is_day": 0, "condition": {"code": 1183}},
+          {"time_epoch": 1795406400, "time": "2026-11-23 04:00", "temp_c": 7.4, "feelslike_c": 5.8, "humidity": 86, "precip_mm": 0.1, "wind_kph": 13.5, "is_day": 0, "condition": {"code": 1180}},
+          {"time_epoch": 1795410000, "time": "2026-11-23 05:00", "temp_c": 7.3, "feelslike_c": 5.7, "humidity": 87, "precip_mm": 0.0, "wind_kph": 13.7, "is_day": 0, "condition": {"code": 1009}}
+        ]
+      }
+    ]
+  }
+}

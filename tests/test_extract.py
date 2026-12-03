@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 import pytest
 import requests
 
-from weatherflow.extract import ExtractError, extract, get_with_retries, save_raw
+from weatherflow.extract import (ExtractError, WeatherAPIKeyError, build_weatherapi_params, extract,
+                                 extract_weatherapi, get_with_retries, require_weatherapi_key, save_raw)
 
 URL = "https://example.test/forecast"
 RUN_TIME = datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)
@@ -58,11 +59,21 @@ def test_client_error_is_not_retried(fake_api):
     assert waits == []
 
 
-def test_timeout_and_connection_error_are_retried(fake_api):
+def test_timeouts_are_retried(fake_api):
     set_answers, calls, _ = fake_api
-    set_answers([requests.Timeout(), requests.ConnectionError(), FakeResponse(200, PAYLOAD)])
+    set_answers([requests.Timeout(), requests.Timeout(), FakeResponse(200, PAYLOAD)])
     assert get_with_retries(URL, {}, timeout=10, max_retries=3) == PAYLOAD
     assert len(calls) == 3
+
+
+def test_connection_errors_are_not_retried_or_echoed(fake_api):
+    set_answers, calls, waits = fake_api
+    set_answers([requests.ConnectionError("https://example.test/?key=should-not-appear")])
+    with pytest.raises(ExtractError, match="request failed: ConnectionError") as caught:
+        get_with_retries(URL, {}, timeout=10, max_retries=3)
+    assert "should-not-appear" not in str(caught.value)
+    assert len(calls) == 1
+    assert waits == []
 
 
 def test_gives_up_after_the_last_retry(fake_api):
@@ -96,3 +107,29 @@ def test_one_failing_city_does_not_stop_the_others(fake_api, test_config):
     assert failed == ["Manchester"]
     assert [name for name, _ in results] == [name for name in names if name != "Manchester"]
     assert len(list(test_config["paths"]["raw_dir"].rglob("*.json"))) == 4
+
+
+def test_weatherapi_params_use_coordinates_and_keep_the_key_out_of_logs():
+    params = build_weatherapi_params({"latitude": 51.5, "longitude": -0.12}, "secret-value")
+    assert params == {"key": "secret-value", "q": "51.5,-0.12", "days": 1}
+
+
+def test_missing_weatherapi_key_fails_before_any_request(monkeypatch):
+    monkeypatch.delenv("WEATHERAPI_KEY", raising=False)
+    monkeypatch.setattr("weatherflow.extract.load_dotenv", lambda **kwargs: False)
+    with pytest.raises(WeatherAPIKeyError, match="WEATHERAPI_KEY is missing"):
+        require_weatherapi_key()
+
+
+def test_weatherapi_extract_lands_key_free_raw_payload(fake_api, test_config, weatherapi_london_payload):
+    set_answers, calls, _ = fake_api
+    set_answers([FakeResponse(200, weatherapi_london_payload)] * len(test_config["cities"]))
+
+    results, failed = extract_weatherapi(test_config, key="not-written-anywhere", run_time=RUN_TIME)
+
+    assert failed == []
+    assert len(results) == len(test_config["cities"])
+    assert all(call["key"] == "not-written-anywhere" for call in calls)
+    saved = list(test_config["paths"]["raw_dir"].rglob("*.json"))
+    assert len(saved) == len(test_config["cities"])
+    assert all("not-written-anywhere" not in path.read_text(encoding="utf-8") for path in saved)

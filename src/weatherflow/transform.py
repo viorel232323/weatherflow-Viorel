@@ -1,4 +1,4 @@
-"""Transform: turn raw Open-Meteo payloads into one clean table (one row per city per hour).
+"""Transform: turn raw weather-provider payloads into one clean table (one row per city per hour).
 
 Every function here is pure: it takes data and returns data. Nothing here reads
 files, calls APIs or writes to the database.
@@ -22,6 +22,12 @@ COLUMN_MAP = {
     "weather_code": "weather_code",
     "is_day": "is_day",
 }
+CANONICAL_COLUMNS = [
+    "city", "observed_at_utc", "temperature_c", "feels_like_c", "humidity_pct",
+    "precipitation_mm", "wind_speed_kmh", "weather_code", "is_daylight",
+]
+OPEN_METEO_SOURCES = {"open_meteo_forecast", "open_meteo_archive"}
+WEATHERAPI_FORECAST = "weatherapi_forecast"
 LOCAL_TIMEZONE = "Europe/London"
 
 # Beaufort scale: lower bound of each force in m/s (WMO table). Force 0 starts at 0 m/s.
@@ -44,6 +50,35 @@ def standardise_columns(df: pd.DataFrame) -> pd.DataFrame:
     for column in ["humidity_pct", "weather_code", "is_day"]:
         df[column] = df[column].astype("Int64")
     return df
+
+
+def normalise_open_meteo(payload: dict, city: str) -> pd.DataFrame:
+    """Purely map one Open-Meteo payload to the provider-neutral canonical columns."""
+    df = standardise_columns(flatten_payload(payload, city))
+    df["is_daylight"] = df["is_day"] == 1
+    return df[CANONICAL_COLUMNS].copy()
+
+
+def normalise_weatherapi(payload: dict, city: str) -> pd.DataFrame:
+    """Purely map one WeatherAPI forecast payload to the canonical columns.
+
+    WeatherAPI's ``time`` is local to the response location, so this deliberately
+    uses its Unix ``time_epoch`` field and makes the UTC conversion explicit.
+    """
+    hours = [hour for day in payload["forecast"]["forecastday"] for hour in day["hour"]]
+    hourly = pd.DataFrame(hours)
+    conditions = hourly["condition"].map(lambda condition: condition["code"])
+    return pd.DataFrame({
+        "city": city,
+        "observed_at_utc": pd.to_datetime(hourly["time_epoch"], unit="s", utc=True),
+        "temperature_c": hourly["temp_c"],
+        "feels_like_c": hourly["feelslike_c"],
+        "humidity_pct": pd.array(hourly["humidity"], dtype="Int64"),
+        "precipitation_mm": hourly["precip_mm"],
+        "wind_speed_kmh": hourly["wind_kph"],
+        "weather_code": pd.array(conditions, dtype="Int64"),
+        "is_daylight": hourly["is_day"].eq(1),
+    })[CANONICAL_COLUMNS]
 
 def add_weather_description(df: pd.DataFrame, codes: pd.DataFrame) -> pd.DataFrame:
     """Join the WMO description and category. Codes not in the table become "unknown"."""
@@ -75,7 +110,8 @@ def add_derived_metrics(df: pd.DataFrame) -> pd.DataFrame:
     df["temperature_f"] = df["temperature_c"] * 9 / 5 + 32
     df["wind_speed_ms"] = (df["wind_speed_kmh"] / 3.6).round(2)
     df["beaufort_scale"] = beaufort_scale(df["wind_speed_ms"])
-    df["is_daylight"] = df["is_day"] == 1
+    if "is_daylight" not in df:
+        df["is_daylight"] = df["is_day"] == 1
     df["outdoor_work_risk"] = outdoor_work_risk(df["beaufort_scale"], df["weather_category"],
                                                 df["precipitation_mm"], df["temperature_c"])
     return df
@@ -97,8 +133,9 @@ def transform(raw: list[tuple[str, dict]], codes: pd.DataFrame, run_time: dateti
     run_time = run_time or datetime.now(timezone.utc)
     if not raw:
         return pd.DataFrame()
-    df = pd.concat([flatten_payload(payload, city) for city, payload in raw], ignore_index=True)
-    df = standardise_columns(df)
+    normalise = normalise_open_meteo if source in OPEN_METEO_SOURCES else normalise_weatherapi
+    df = pd.concat([normalise(payload, city) for city, payload in raw], ignore_index=True)
+    df["observed_at_local"] = df["observed_at_utc"].dt.tz_convert(LOCAL_TIMEZONE)
     df = add_weather_description(df, codes)
     df = add_derived_metrics(df)
     df["source"] = source

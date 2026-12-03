@@ -8,11 +8,14 @@ import yaml
 CONFIG_FILE = Path(__file__).resolve().parents[2] / "config.yaml"
 
 REQUIRED_SECTIONS = ["api", "cities", "paths", "dim_date", "data_quality"]
-REQUIRED_API_KEYS = ["forecast_url", "archive_url", "timeout_seconds", "max_retries",
+REQUIRED_API_KEYS = ["forecast_url", "archive_url", "weatherapi_forecast_url", "timeout_seconds", "max_retries",
                      "past_days", "forecast_days", "timezone", "hourly_variables",
                      "overlap_hours", "archive_lag_days", "backfill_chunk_days", "request_pause_seconds"]
 REQUIRED_PATH_KEYS = ["raw_dir", "processed_dir", "quarantine_dir", "database", "log_file", "schema", "dq_report_dir"]
 REQUIRED_CITY_KEYS = ["name", "country", "latitude", "longitude"]
+REQUIRED_DATA_QUALITY_KEYS = ["temperature_c_min", "temperature_c_max", "humidity_pct_min",
+                              "humidity_pct_max", "max_feels_like_gap_c", "max_hours_since_latest",
+                              "max_cross_source_temperature_difference_c"]
 
 
 class ConfigError(Exception):
@@ -40,6 +43,7 @@ def load_config(config_file: Path = CONFIG_FILE) -> dict[str, Any]:
     _require(config, REQUIRED_SECTIONS, "the top level")
     _require(config["api"], REQUIRED_API_KEYS, "api")
     _require(config["paths"], REQUIRED_PATH_KEYS, "paths")
+    _require(config["data_quality"], REQUIRED_DATA_QUALITY_KEYS, "data_quality")
     for number, city in enumerate(config["cities"], start=1):
         _require(city, REQUIRED_CITY_KEYS, f"city number {number}")
 

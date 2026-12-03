@@ -1,6 +1,7 @@
 """Extract: call Open-Meteo for each city and land the raw JSON unchanged."""
 import json
 import logging
+import os
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any
 # Use the operating system's certificate store for HTTPS (antivirus re-signs
 # HTTPS traffic on some machines). Verification stays switched on.
 import truststore
+from dotenv import load_dotenv
 
 truststore.inject_into_ssl()
 
@@ -23,8 +25,24 @@ class ExtractError(Exception):
     """Raised when a request fails after every retry, or must not be retried."""
 
 
+class WeatherAPIKeyError(Exception):
+    """Raised before a WeatherAPI request when its required secret is unavailable."""
+
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+def require_weatherapi_key() -> str:
+    """Load WEATHERAPI_KEY from .env and return it without ever logging its value."""
+    load_dotenv(dotenv_path=ENV_FILE, override=False)
+    key = os.getenv("WEATHERAPI_KEY", "").strip()
+    if not key:
+        raise WeatherAPIKeyError("WEATHERAPI_KEY is missing; add it to .env (see .env.example).")
+    return key
+
+
 def get_with_retries(url: str, params: dict[str, Any], timeout: float, max_retries: int) -> dict[str, Any]:
-    """GET a URL and return its JSON, retrying timeouts, connection errors and 5xx.
+    """GET a URL and return its JSON, retrying only timeouts and 5xx responses.
 
     After the first try it retries up to max_retries times, waiting 1s, 2s, 4s...
     A 4xx answer (a mistake on my side, such as a bad parameter) is never retried.
@@ -32,13 +50,18 @@ def get_with_retries(url: str, params: dict[str, Any], timeout: float, max_retri
     for attempt in range(max_retries + 1):
         try:
             response = requests.get(url, params=params, timeout=timeout)
-        except (requests.Timeout, requests.ConnectionError) as error:
+        except requests.Timeout as error:
             reason = type(error).__name__
+        except requests.RequestException as error:
+            raise ExtractError(f"request failed: {type(error).__name__}") from None
         else:
             if response.status_code < 400:
-                return response.json()
+                try:
+                    return response.json()
+                except ValueError:
+                    raise ExtractError("invalid JSON response") from None
             if response.status_code < 500:
-                raise ExtractError(f"HTTP {response.status_code} (not retried): {response.text[:200]}")
+                raise ExtractError(f"HTTP {response.status_code} (not retried)")
             reason = f"HTTP {response.status_code}"
         if attempt < max_retries:
             wait = 2 ** attempt  # 1, 2, 4 seconds
@@ -81,6 +104,11 @@ def build_archive_params(city: dict[str, Any], api: dict[str, Any], start: date,
     }
 
 
+def build_weatherapi_params(city: dict[str, Any], key: str) -> dict[str, Any]:
+    """Query parameters for one day of WeatherAPI forecast data."""
+    return {"key": key, "q": f"{city['latitude']},{city['longitude']}", "days": 1}
+
+
 def date_chunks(start: date, end: date, days: int) -> list[tuple[date, date]]:
     """Split start..end (both included) into (first day, last day) chunks of at most `days` days."""
     chunks = []
@@ -109,12 +137,16 @@ def save_raw(raw_dir: Path, city_name: str, payload: dict[str, Any], run_time: d
 
 
 def fetch_and_land(url: str, params: dict[str, Any], config: dict[str, Any], city_name: str,
-                   run_time: datetime, tag: str = "") -> dict[str, Any]:
+                   run_time: datetime, tag: str = "", source: str = "open_meteo") -> dict[str, Any]:
     """Call the API (with retries), save the raw JSON, and return the payload."""
     api = config["api"]
     payload = get_with_retries(url, params, api["timeout_seconds"], api["max_retries"])
     path = save_raw(config["paths"]["raw_dir"], city_name, payload, run_time, tag)
-    logger.info("%s: %d hourly records -> %s", city_name, len(payload["hourly"]["time"]), path.name)
+    if source == "weatherapi":
+        rows = sum(len(day["hour"]) for day in payload["forecast"]["forecastday"])
+    else:
+        rows = len(payload["hourly"]["time"])
+    logger.info("%s (%s): %d hourly records -> %s", city_name, source, rows, path.name)
     return payload
 
 
@@ -133,13 +165,35 @@ def extract(config: dict[str, Any], run_time: datetime | None = None,
         name = city["name"]
         try:
             params = build_forecast_params(city, api, window)
-            payload = fetch_and_land(api["forecast_url"], params, config, name, run_time)
+            payload = fetch_and_land(api["forecast_url"], params, config, name, run_time,
+                                     tag="open_meteo", source="open_meteo")
         except (ExtractError, requests.RequestException, OSError) as error:
             logger.error("%s failed: %s", name, error)
             failed.append(name)
             continue
         results.append((name, payload))
     logger.info("Extract finished: %d of %d cities landed", len(results), len(config["cities"]))
+    return results, failed
+
+
+def extract_weatherapi(config: dict[str, Any], key: str | None = None,
+                       run_time: datetime | None = None) -> tuple[list[tuple[str, dict]], list[str]]:
+    """Fetch WeatherAPI's one-day forecast for every city and land raw JSON unchanged."""
+    key = key or require_weatherapi_key()
+    run_time = run_time or datetime.now(timezone.utc)
+    api = config["api"]
+    results, failed = [], []
+    for city in config["cities"]:
+        name = city["name"]
+        try:
+            payload = fetch_and_land(api["weatherapi_forecast_url"], build_weatherapi_params(city, key),
+                                     config, name, run_time, tag="weatherapi", source="weatherapi")
+        except (ExtractError, OSError) as error:
+            logger.error("%s (weatherapi) failed: %s", name, error)
+            failed.append(name)
+            continue
+        results.append((name, payload))
+    logger.info("WeatherAPI extract finished: %d of %d cities landed", len(results), len(config["cities"]))
     return results, failed
 
 
